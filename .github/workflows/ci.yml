@@ -1,0 +1,100 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+
+jobs:
+  # 探测仓库是否已有 Rust 代码，决定后续任务是否运行
+  detect:
+    name: Detect
+    runs-on: ubuntu-latest
+    outputs:
+      has_cargo: ${{ steps.check.outputs.has_cargo }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: check
+        run: |
+          if [ -f Cargo.toml ]; then
+            echo "has_cargo=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_cargo=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::No Cargo.toml yet — Rust jobs skipped (docs-only stage)"
+          fi
+
+  # 规格文档校验：文档是交付物的一部分，不能写坏
+  docs:
+    name: Docs Lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Required docs exist
+        run: |
+          set -e
+          test -f docs/architecture.md
+          test -f docs/onebot-v11-mapping.md
+          test -f docs/onebot-v11-conformance.md
+      - name: Conformance case IDs are unique
+        run: |
+          set -e
+          dupes=$(grep -oE '^### (ID|SEG|EVT|API|CONN)-[0-9]+' docs/onebot-v11-conformance.md \
+                  | sort | uniq -d)
+          if [ -n "$dupes" ]; then
+            echo "::error::Duplicate case IDs:"; echo "$dupes"; exit 1
+          fi
+      - name: Every case has a priority tag
+        run: |
+          set -e
+          bad=$(grep -E '^### (ID|SEG|EVT|API|CONN)-[0-9]+' docs/onebot-v11-conformance.md \
+                | grep -v '\[P[01]\]' || true)
+          if [ -n "$bad" ]; then
+            echo "::error::Cases missing [P0]/[P1] tag:"; echo "$bad"; exit 1
+          fi
+      - name: Warn on TODO markers
+        run: |
+          if grep -rn 'TODO\|FIXME' docs/; then
+            echo "::warning::TODO markers found in docs"
+          fi
+
+  fmt:
+    name: Rustfmt
+    needs: detect
+    if: needs.detect.outputs.has_cargo == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+      - run: cargo fmt --all --check
+
+  clippy:
+    name: Clippy
+    needs: detect
+    if: needs.detect.outputs.has_cargo == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo clippy --all-targets --all-features -- -D warnings
+
+  test:
+    name: Test
+    needs: detect
+    if: needs.detect.outputs.has_cargo == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --all-features --workspace
+      - run: cargo test --doc --workspace
