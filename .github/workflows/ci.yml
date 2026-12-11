@@ -61,6 +61,23 @@ jobs:
           if grep -rn 'TODO\|FIXME' docs/; then
             echo "::warning::TODO markers found in docs"
           fi
+      - name: Relative doc links resolve
+        run: |
+          set -e
+          fail=0
+          for f in README.md docs/*.md; do
+            [ -f "$f" ] || continue
+            dir=$(dirname "$f")
+            grep -oE '\]\(([^)#]+)' "$f" | sed 's/](//' | while read -r link; do
+              case "$link" in http*|mailto:*) continue ;; esac
+              target="$dir/$link"
+              if [ ! -e "$target" ]; then
+                echo "::error file=$f::broken link -> $link"
+                exit 1
+              fi
+            done || fail=1
+          done
+          exit $fail
 
   fmt:
     name: Rustfmt

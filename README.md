@@ -41,4 +41,5 @@ grep -oE '^### (ID|SEG|EVT|API|CONN)-[0-9]+' docs/onebot-v11-conformance.md | so
 ## 参考
 
 - [OneBot 11 标准](https://11.onebot.dev)
-- 调研笔记：`onebot-compat.md`（v11↔v12 对照）、`maibot-notes.md`（官方实现研读）
+- [v11 ↔ v12 对照](docs/reference/onebot-v11-v12-compat.md) — 两版差异与适配层写法
+- [MaiBot 官方实现研读](docs/reference/maibot-implementation-notes.md) — 适配器架构与源码级发现
