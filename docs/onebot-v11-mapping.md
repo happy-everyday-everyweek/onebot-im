@@ -146,7 +146,77 @@ v11 私聊：
 - 请求无 `echo` → 响应不带该字段（不是 `null`）
 - WS 场景下 echo 是唯一请求响应配对手段，**不可省略**
 
-## 7. 通信层差异
+## 7. 动作语义映射
+
+本节写明自有平台实现的 v11 动作的自有语义与字段映射。设计原则：**能定义自有
+语义的一律实现**（见 architecture.md §5.2）。
+
+### 7.1 `get_group_honor_info` 群荣誉（注册表投影）
+
+请求参数（v11）：
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `group_id` | number (int64) | 群号，内部投影为字符串 |
+| `type` | string | `talkative` / `performer` / `legend` / `strong_newbie` / `emotion` / `all` / `custom.<key>` |
+
+**内部模型**：见 architecture.md §4.2 荣誉注册表。荣誉数据按群存储，
+`{ user_id, nickname, time, honor_type_key }`。
+
+**投影规则**：
+
+- `type` 为内置五种之一 → 返回对应荣誉数据
+- `type = "all"` → 返回**全部内置五种**的字段（v11 SDK 约定）
+- `type = "custom.<key>"` → 返回该自定义类型的荣誉数据（v11 SDK 不识别，忽略）
+- `type` 为未注册的 key → retcode `100`
+
+**响应结构**（按 v11 原文字段名，保证 bot 侧 SDK 解析）：
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `group_id` | number (int64) | 群号 |
+| `current_talkative` | object \| null | 当前龙王（type=talkative/all） |
+| `talkative_list` | array | 历史龙王（type=talkative/all） |
+| `performer_list` | array | 群聊之火（type=performer/all） |
+| `legend_list` | array | 群聊传奇（type=legend/all） |
+| `strong_newbie_list` | array | 活力新星（type=strong_newbie/all） |
+| `emotion_list` | array | 全能玩家（type=emotion/all） |
+| `custom_<key>_list` | array | 自定义荣誉（type=custom.<key>/all） |
+
+**空数据规则**：请求类型未覆盖的字段返回**空数组**或**空对象**（不得返回 null，
+v11 SDK 对 null 字段处理不一致）。
+
+**自定义荣誉的投影**：自定义类型 key 为 `custom_<key>`，如 `custom_star_contributor`。
+内置五种的字段名保持 v11 原文不变，自定义类型仅追加，不改变标准字段。
+
+### 7.2 `send_like` 好友赞
+
+- 参数：`user_id` (number)、`times` (number，默认 1，**每日上限 10**)
+- 响应：无 data，成功 retcode 0
+- 频控：超上限返回 retcode `103`
+- 自有语义：平台点赞计数，按用户按日累计
+
+### 7.3 `set_group_anonymous` / `set_group_anonymous_ban`
+
+- 参数：`group_id` (number)、`enable` (boolean，默认 true)
+- 响应：无 data
+- 自有语义：群匿名开关 / 匿名用户禁言开关，存储于群设置
+
+### 7.4 `set_group_special_title` 群专属头衔
+
+- 参数：`group_id`、`user_id` (number)、`special_title` (string，空串=删除)、
+  `duration` (number，默认 -1 永久)
+- 响应：无 data
+- 自有语义：群成员头衔，存于成员资料，`duration` 换算到期时间
+
+### 7.5 群管理与信息查询
+
+群管理（kick / ban / whole_ban / admin / card / name / leave / 请求处理）与
+信息查询（stranger_info / group_info / member_info / forward_msg / msg /
+record / image / can_send_*）直接映射到内部模型对应操作，字段名按 v11 原文，
+内部 ID 投影见 §2。各动作的必填参数缺失时返回 retcode `100`。
+
+## 8. 通信层差异
 
 | 项 | HTTP | HTTP POST | 正向 WS | 反向 WS |
 |---|---|---|---|---|
@@ -162,7 +232,7 @@ signature = "sha1=" + hex(hmac_sha1(secret, body_bytes))
 ```
 放在 `X-Signature` 头。注意是**原始 body 字节**，不是解析后重新序列化的 JSON。
 
-## 8. 已知坑位（实现时必查）
+## 9. 已知坑位（实现时必查）
 
 1. **int32 溢出**：message_id 投影必须掩码，否则负数字段导致 SDK 异常
 2. **at 的 qq 字段**：可能是 `"all"` 字符串或数字，统一转 string 再判断

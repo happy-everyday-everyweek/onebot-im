@@ -19,7 +19,7 @@
 
 - [总体设计](docs/architecture.md) — 双协议架构、内部领域模型、接口层范围
 - [v11 映射规格](docs/onebot-v11-mapping.md) — 字段映射、ID 降级、段翻译表
-- [一致性测试用例](docs/onebot-v11-conformance.md) — 44 条金标准用例（35 条 P0）
+- [一致性测试用例](docs/onebot-v11-conformance.md) — 55 条金标准用例（36 条 P0）
 
 ## 设计要点
 

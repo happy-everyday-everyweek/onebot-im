@@ -14,6 +14,11 @@
 | 服务端 | Rust | 消息路由、存储、第一方客户端协议、OneBot 接口层 |
 | 安卓客户端 | Kotlin | 原生聊天界面、推送、多设备同步 |
 | Web 客户端 | TypeScript | 浏览器聊天界面 |
+| WebUI 管理端 | TypeScript | 平台管理：接入 token、荣誉体系配置、群与用户管理、遥测、插件 |
+
+**管理端与客户端分离**：WebUI 管理端走独立管理通道（管理员权限、独立于机器人
+接入通道），不通过第一方聊天协议暴露管理能力。这是平台运营的刚需：荣誉体系、
+接入凭证、群管理必须可在不接触聊天协议的情况下配置。
 
 ## 3. 双协议架构
 
@@ -59,7 +64,51 @@
 **ID 策略**：内部一律 string。投影到 OneBot v11 时转数字，超出 int64 范围或非数字
 的 ID 需降级处理（见 `onebot-v11-mapping.md` §5）。
 
-### 4.2 消息段
+### 4.2 群荣誉注册表
+
+群荣誉是**可自定义的体系**，不是硬编码的五种类型。内部用注册表模型管理：
+
+```json
+{
+  "honor_type": {
+    "key": "talkative",            // 内部唯一标识，v11 投影用
+    "name": "龙王",
+    "description": "当日发言最多的成员",
+    "icon": "medal_dragon",
+    "sort_order": 1,
+    "rule": "daily_top_messages",  // 计算规则标识，由服务端规则引擎解释
+    "rule_params": { "top_n": 1, "window": "day" },
+    "builtin": true                // 内置预设 vs 管理员自定义
+  }
+}
+```
+
+**内置预设**（与 v11 `get_group_honor_info` 的 `type` 参数对齐，保证 bot 生态兼容）：
+
+| key | v11 type | 默认规则 |
+|---|---|---|
+| `talkative` | `talkative` | 当日发言数第一（龙王） |
+| `performer` | `performer` | 连续活跃天数达标（群聊之火） |
+| `legend` | `legend` | 长期贡献积分（群聊传奇） |
+| `strong_newbie` | `strong_newbie` | 新人活跃度（活力新星） |
+| `emotion` | `emotion` | 综合活跃度（全能玩家） |
+
+**自定义性**：
+
+- 管理员通过 **WebUI 管理端**增删改荣誉类型：key、名称、说明、图标、排序、
+  计算规则、参数
+- `key` 命名约束：`[a-z][a-z0-9_]{0,31}`，自定义 key 不得与内置或已存在冲突
+- **计算规则**是规则引擎可解释的标识 + 参数（如 `daily_top_messages`、
+  `consecutive_active_days`、`contribution_score`），规则实现由服务端提供，
+  注册表声明用哪条规则
+- **投影到 v11**：内置五种 `key` 直接映射为 v11 `type` 参数；自定义类型以
+  `custom.<key>` 形式出现在 v11 投影中（v11 SDK 不识别时忽略，不影响标准类型），
+  保证标准类型完全兼容、自定义类型不被标准阻塞
+- 删除荣誉类型时：已有荣誉记录保留（历史数据不丢），仅停止新计算
+- 荣誉计算结果：`{ user_id, nickname, time, honor_type_key }`，按群存储，
+  供 `get_group_honor_info` 投影
+
+### 4.3 消息段
 
 内部模型与 OneBot v12 段对齐：
 
@@ -78,7 +127,7 @@
 
 未知段类型必须**原样透传**，不得丢弃（对应 OneBot 实现应返回 `10005`）。
 
-### 4.3 事件
+### 4.4 事件
 
 内部事件统一信封：
 
@@ -106,20 +155,47 @@
   `get_login_info`、`get_group_list`、`get_group_member_list`、`get_friend_list`、
   `get_status`、`get_version_info`
 
-### 5.2 明确不实现（P2，返回 `10002 Unsupported Action`）
+### 5.2 平台自有功能（P1，可实现，定义自有语义）
 
-QQ 平台特有：`get_cookies`、`get_csrf_token`、`get_credentials`、`set_restart`、
-`clean_cache`、`set_group_anonymous*`、`send_like`、群荣誉相关。
+以下 v11 动作语义绑定 QQ，但自有平台可以定义对应概念，**全部实现**：
 
-**理由**：这些接口语义绑定 QQ，自有平台无对应概念。返回明确错误码优于假装成功。
+| 动作 | 自有语义 |
+|---|---|
+| `get_group_honor_info` | 群荣誉，见 §4.2 注册表模型 |
+| `send_like` | 好友赞，每日 10 次上限（与 v11 一致） |
+| `set_group_anonymous` / `set_group_anonymous_ban` | 匿名聊天开关 / 匿名禁言 |
+| `set_group_special_title` | 群专属头衔（含 `duration`，`-1` 为永久） |
+| 群管理 | `set_group_kick`、`set_group_ban`、`set_group_whole_ban`、`set_group_admin`、`set_group_card`、`set_group_name`、`set_group_leave`、`set_friend_add_request`、`set_group_add_request` |
+| 信息查询 | `get_stranger_info`、`get_group_info`、`get_group_member_info`、`get_forward_msg`、`get_msg`、`get_record`、`get_image`、`can_send_image`、`can_send_record` |
+| 服务管理 | `set_restart`、`clean_cache` |
+
+**设计原则**：能定义自有语义的，一律实现并写明映射，而不是返回未支持。
+荣誉体系等可运营的功能做成**可配置注册表**（见 §4.2），由 WebUI 管理端配置。
+
+### 5.3 不实现（P2，返回 `10002 Unsupported Action`）
+
+仅以下三个：`get_cookies`、`get_csrf_token`、`get_credentials`。
+
+**理由**：这些是 QQ 客户端的登录凭证与 CSRF 令牌，自有平台无对应概念，
+无法给出有意义的自有语义。返回明确错误码优于假装成功。
+
+### 5.4 功能分类规则（新动作纳入时）
+
+判断一个 v11 动作是否实现，按此规则：
+
+1. **有对应概念** → 实现，在映射文档写明自有语义与字段映射
+2. **无对应概念但可定义** → 实现，给出自有语义（如群荣誉、匿名）
+3. **无对应概念且不可定义**（绑定其他平台内部实现） → 不实现，返回 `10002`
 
 ## 6. 文档清单
 
 | 文档 | 内容 |
 |---|---|
-| `onebot-v11-mapping.md` | 内部模型 ↔ v11 字段映射、ID 降级策略、段翻译表 |
+| `onebot-v11-mapping.md` | 内部模型 ↔ v11 字段映射、ID 降级策略、段翻译表、动作语义 |
 | `onebot-v11-conformance.md` | 一致性测试用例表（金标准输入/输出） |
-| `first-party-protocol.md` | 第一方客户端协议（待写） |
+| `first-party-protocol.md` | 第一方客户端协议（安卓/Web 聊天客户端，待写） |
+| `admin-protocol.md` | WebUI 管理端协议（管理员通道，待写） |
+| `honor-system.md` | 群荣誉注册表与规则引擎设计（待写，核心可配置项） |
 
 ## 7. 待定问题
 

@@ -169,6 +169,47 @@
 ### API-008 [P1] 目标用户不存在
 - 期望：retcode `100`
 
+### API-009 [P1] 群荣誉-查询龙王
+- 输入：`get_group_honor_info`，`group_id=1001`，`type=talkative`
+- 期望：`data.current_talkative` 为对象（当前龙王），`data.talkative_list` 为数组，
+  其余类型列表为**空数组**，`group_id` 为数字
+
+### API-010 [P1] 群荣誉-查询 all
+- 输入：`type=all`
+- 期望：五种内置荣誉字段全部存在（各自有数据或空数组），无 null 字段
+
+### API-011 [P1] 群荣誉-非法 type
+- 输入：`type=not_a_honor`
+- 期望：retcode `100`
+
+### API-012 [P1] 群荣誉-自定义类型
+- 输入：`type=custom.star_contributor`（管理端已注册该自定义荣誉）
+- 期望：`data.custom_star_contributor_list` 为数组，标准五字段为空数组
+
+### API-013 [P1] 群荣誉-自定义类型未注册
+- 输入：`type=custom.not_registered`
+- 期望：retcode `100`
+
+### API-014 [P1] send_like 成功
+- 输入：`send_like`，`user_id=2001`，`times=1`
+- 期望：retcode 0，无 data
+
+### API-015 [P1] send_like 超每日上限
+- 输入：当日已赞 10 次后再赞
+- 期望：retcode `103`（频控）
+
+### API-016 [P1] set_group_anonymous 关闭
+- 输入：`set_group_anonymous`，`group_id=1001`，`enable=false`
+- 期望：retcode 0，无 data
+
+### API-017 [P1] set_group_special_title 删除
+- 输入：`special_title=""`（空串）
+- 期望：retcode 0，头衔被删除
+
+### API-018 [P1] 凭证类动作不实现
+- 输入：`get_cookies`、`get_csrf_token`、`get_credentials` 各一
+- 期望：retcode `10002`
+
 ---
 
 ## CONN-xxx 通信层
@@ -198,6 +239,11 @@
 ### CONN-007 [P1] 心跳
 - 期望：按配置间隔推送 `meta_event/ heartbeat`
 
+### CONN-008 [P0] HTTP POST 签名对象
+- 输入：同一 secret，两个语义等价但**字节不同**的 body（如字段顺序不同、空白不同）
+- 期望：只有与上报时**逐字节相同**的 body 签名才通过，重新序列化的 JSON 签名被拒
+- 说明：与 CONN-005 互补，强调签名对象是原始字节而非解析后重排的 JSON
+
 ---
 
 ## 统计
@@ -207,6 +253,6 @@
 | ID | 6 | 1 | 7 |
 | SEG | 11 | 3 | 14 |
 | EVT | 6 | 2 | 8 |
-| API | 7 | 1 | 8 |
-| CONN | 5 | 2 | 7 |
-| **合计** | **35** | **9** | **44** |
+| API | 7 | 11 | 18 |
+| CONN | 6 | 2 | 8 |
+| **合计** | **36** | **19** | **55** |

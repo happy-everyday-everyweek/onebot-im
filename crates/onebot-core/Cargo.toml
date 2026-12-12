@@ -1,0 +1,13 @@
+[package]
+name = "onebot-core"
+description = "OneBot v11 接口层核心：ID 投影、消息段转换、事件映射、响应构造、签名"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+hmac.workspace = true
+sha1.workspace = true
+hex.workspace = true
