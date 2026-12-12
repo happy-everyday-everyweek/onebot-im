@@ -3,7 +3,6 @@
 //! 内部信封：id / time / type / detail_type / sub_type / self / body。
 //! 必填字段（user_id、群消息的 group_id、self_id）缺失时拒绝事件。
 
-use crate::ids::project_id;
 use serde_json::{json, Map, Value};
 use std::fmt;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -53,23 +52,46 @@ fn now_secs() -> f64 {
 pub fn to_internal(v11: &Value) -> Result<Value, EventError> {
     let obj = v11.as_object().ok_or(EventError::BadFormat)?;
 
-    let post_type = obj.get("post_type").and_then(Value::as_str).ok_or_else(|| {
-        EventError::MissingField("post_type".to_string())
-    })?;
+    let post_type = obj
+        .get("post_type")
+        .and_then(Value::as_str)
+        .ok_or_else(|| EventError::MissingField("post_type".to_string()))?;
 
     let (type_, detail_type) = match post_type {
-        "message" => ("message", obj.get("message_type").and_then(Value::as_str).unwrap_or("private")),
-        "notice" => ("notice", obj.get("notice_type").and_then(Value::as_str).unwrap_or("")),
-        "request" => ("request", obj.get("request_type").and_then(Value::as_str).unwrap_or("")),
-        "meta_event" => ("meta", obj.get("meta_event_type").and_then(Value::as_str).unwrap_or("")),
-        other => return Err(EventError::BadFormat),
+        "message" => (
+            "message",
+            obj.get("message_type")
+                .and_then(Value::as_str)
+                .unwrap_or("private"),
+        ),
+        "notice" => (
+            "notice",
+            obj.get("notice_type").and_then(Value::as_str).unwrap_or(""),
+        ),
+        "request" => (
+            "request",
+            obj.get("request_type")
+                .and_then(Value::as_str)
+                .unwrap_or(""),
+        ),
+        "meta_event" => (
+            "meta",
+            obj.get("meta_event_type")
+                .and_then(Value::as_str)
+                .unwrap_or(""),
+        ),
+        _ => return Err(EventError::BadFormat),
     };
 
     // self：机器人账号标识，必须有 self_id
-    let self_id = obj.get("self_id").ok_or_else(|| EventError::MissingField("self_id".into()))?;
-    let self_id_str = self_id.as_str().map(String::from).or_else(|| {
-        self_id.as_i64().map(|n| n.to_string())
-    }).ok_or(EventError::BadId)?;
+    let self_id = obj
+        .get("self_id")
+        .ok_or_else(|| EventError::MissingField("self_id".into()))?;
+    let self_id_str = self_id
+        .as_str()
+        .map(String::from)
+        .or_else(|| self_id.as_i64().map(|n| n.to_string()))
+        .ok_or(EventError::BadId)?;
 
     // 消息事件必须有 user_id
     if type_ == "message" && !obj.contains_key("user_id") {
@@ -85,8 +107,13 @@ pub fn to_internal(v11: &Value) -> Result<Value, EventError> {
     for (k, v) in obj {
         if matches!(
             k.as_str(),
-            "post_type" | "self_id" | "time"
-                | "message_type" | "notice_type" | "request_type" | "meta_event_type"
+            "post_type"
+                | "self_id"
+                | "time"
+                | "message_type"
+                | "notice_type"
+                | "request_type"
+                | "meta_event_type"
         ) {
             continue;
         }
@@ -184,7 +211,10 @@ mod tests {
     fn evt_003_missing_user_id_rejected() {
         let mut e = private_msg();
         e.as_object_mut().unwrap().remove("user_id");
-        assert_eq!(to_internal(&e), Err(EventError::MissingField("user_id".into())));
+        assert_eq!(
+            to_internal(&e),
+            Err(EventError::MissingField("user_id".into()))
+        );
     }
 
     #[test]

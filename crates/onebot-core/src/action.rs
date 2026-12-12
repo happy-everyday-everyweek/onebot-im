@@ -41,19 +41,22 @@ pub fn is_unsupported(action: &str) -> bool {
 }
 
 /// 内置荣誉类型 key（与 v11 `get_group_honor_info` 的 type 参数对齐）。
-const BUILTIN_HONOR_KEYS: &[&str] = &["talkative", "performer", "legend", "strong_newbie", "emotion"];
+const BUILTIN_HONOR_KEYS: &[&str] = &[
+    "talkative",
+    "performer",
+    "legend",
+    "strong_newbie",
+    "emotion",
+];
 
 /// 校验自定义荣誉 key：`[a-z][a-z0-9_]{0,31}`。
 fn valid_custom_key(key: &str) -> bool {
     !key.is_empty()
         && key.len() <= 32
-        && key
-            .bytes()
-            .enumerate()
-            .all(|(i, b)| {
-                (i == 0 && b.is_ascii_lowercase())
-                    || (i > 0 && (b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_'))
-            })
+        && key.bytes().enumerate().all(|(i, b)| {
+            (i == 0 && b.is_ascii_lowercase())
+                || (i > 0 && (b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_'))
+        })
 }
 
 /// 群荣誉响应投影。
@@ -64,12 +67,10 @@ fn valid_custom_key(key: &str) -> bool {
 /// - `honors`：内部荣誉数据，`{ "<key>": { "current": ..., "list": [...] }, ... }`
 ///
 /// 输出：按 v11 原文字段名的响应；未覆盖字段返回空数组/空对象（不返回 null）。
-pub fn honor_response(
-    group_id: i64,
-    type_: &str,
-    honors: &Value,
-) -> Result<Value, ActionError> {
-    let _ = honors.as_object().ok_or(ActionError::BadParam("honors not an object".into()))?;
+pub fn honor_response(group_id: i64, type_: &str, honors: &Value) -> Result<Value, ActionError> {
+    let _ = honors
+        .as_object()
+        .ok_or(ActionError::BadParam("honors not an object".into()))?;
 
     let mut resp = Map::new();
     resp.insert("group_id".to_string(), json!(group_id));
@@ -96,8 +97,14 @@ pub fn honor_response(
                 return Err(ActionError::BadParam(format!("invalid honor key: {key}")));
             }
             // 语法合法但未在注册表中 → 未注册，返回 100
-            if !honors.as_object().map(|o| o.contains_key(t)).unwrap_or(false) {
-                return Err(ActionError::BadParam(format!("unregistered honor type: {t}")));
+            if !honors
+                .as_object()
+                .map(|o| o.contains_key(t))
+                .unwrap_or(false)
+            {
+                return Err(ActionError::BadParam(format!(
+                    "unregistered honor type: {t}"
+                )));
             }
             let list = honors
                 .get(t)
@@ -106,7 +113,11 @@ pub fn honor_response(
                 .unwrap_or_else(|| json!([]));
             resp.insert(format!("custom_{key}_list"), list);
         }
-        other => return Err(ActionError::BadParam(format!("unknown honor type: {other}"))),
+        other => {
+            return Err(ActionError::BadParam(format!(
+                "unknown honor type: {other}"
+            )))
+        }
     }
 
     Ok(Value::Object(resp))
@@ -115,7 +126,10 @@ pub fn honor_response(
 fn fill_builtin(resp: &mut Map<String, Value>, honors: &Value, key: &str) {
     let entry = honors.get(key);
     if key == "talkative" {
-        let current = entry.and_then(|v| v.get("current")).cloned().unwrap_or_else(|| json!({}));
+        let current = entry
+            .and_then(|v| v.get("current"))
+            .cloned()
+            .unwrap_or_else(|| json!({}));
         resp.insert("current_talkative".to_string(), current);
     }
     let list = entry
@@ -172,13 +186,21 @@ mod tests {
 
     #[test]
     fn api_011_honor_bad_type() {
-        assert_eq!(honor_response(1001, "not_a_honor", &honors()), Err(ActionError::BadParam("unknown honor type: not_a_honor".into())));
+        assert_eq!(
+            honor_response(1001, "not_a_honor", &honors()),
+            Err(ActionError::BadParam(
+                "unknown honor type: not_a_honor".into()
+            ))
+        );
     }
 
     #[test]
     fn api_012_honor_custom() {
         let r = honor_response(1001, "custom.star_contributor", &honors()).unwrap();
-        assert_eq!(r["custom_star_contributor_list"].as_array().unwrap().len(), 1);
+        assert_eq!(
+            r["custom_star_contributor_list"].as_array().unwrap().len(),
+            1
+        );
         // 标准五字段为空
         assert_eq!(r["talkative_list"].as_array().unwrap().len(), 0);
     }

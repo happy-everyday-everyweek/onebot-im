@@ -10,8 +10,7 @@ type HmacSha1 = Hmac<Sha1>;
 
 /// 计算签名，返回 `"sha1=<hex>"`。
 pub fn sign(secret: &str, body: &[u8]) -> String {
-    let mut mac = HmacSha1::new_from_slice(secret.as_bytes())
-        .expect("HMAC accepts any key length");
+    let mut mac = HmacSha1::new_from_slice(secret.as_bytes()).expect("HMAC accepts any key length");
     mac.update(body);
     let bytes = mac.finalize().into_bytes();
     format!("sha1={}", hex::encode(bytes))

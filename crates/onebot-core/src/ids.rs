@@ -30,9 +30,7 @@ impl std::error::Error for IdError {}
 ///
 /// 要求内部 ID 为纯十进制数字、正数、且不超过 int64 上限。
 pub fn project_id(internal: &str) -> Result<i64, IdError> {
-    if internal.is_empty()
-        || !internal.bytes().all(|b| b.is_ascii_digit())
-    {
+    if internal.is_empty() || !internal.bytes().all(|b| b.is_ascii_digit()) {
         return Err(IdError::NonNumeric);
     }
     let value: i64 = internal.parse().map_err(|_| IdError::Overflow)?;
@@ -92,9 +90,13 @@ impl MessageIdMapper {
     }
 
     /// 当前表内条目数。
-    #[cfg(test)]
-    pub(crate) fn len(&self) -> usize {
+    pub fn len(&self) -> usize {
         self.index.len()
+    }
+
+    /// 表是否为空。
+    pub fn is_empty(&self) -> bool {
+        self.index.is_empty()
     }
 }
 
@@ -155,5 +157,8 @@ mod tests {
         assert_eq!(mapper.lookup(1), None);
         assert_eq!(mapper.lookup(2), Some("2"));
         assert_eq!(mapper.lookup(3), Some("3"));
+        // 容量恒定为 2
+        assert_eq!(mapper.len(), 2);
+        assert!(!mapper.is_empty());
     }
 }

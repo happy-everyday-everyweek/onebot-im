@@ -199,14 +199,20 @@ mod tests {
     fn seg_005_at_numeric_inbound() {
         let inp = json!([{ "type": "at", "data": { "qq": 10001 } }]);
         let out = from_v11(&inp).unwrap();
-        assert_eq!(out, json!([{ "type": "mention", "data": { "user_id": "10001" } }]));
+        assert_eq!(
+            out,
+            json!([{ "type": "mention", "data": { "user_id": "10001" } }])
+        );
     }
 
     #[test]
     fn seg_006_image_outbound() {
         let inp = json!([{ "type": "image", "data": { "file_id": "f123" } }]);
         let out = to_v11(&inp).unwrap();
-        assert_eq!(out, json!([{ "type": "image", "data": { "file": "f123" } }]));
+        assert_eq!(
+            out,
+            json!([{ "type": "image", "data": { "file": "f123" } }])
+        );
     }
 
     #[test]
@@ -216,7 +222,10 @@ mod tests {
             "data": { "file_id": "f123", "url": "http://x/1.png" }
         }]);
         let out = to_v11(&inp).unwrap();
-        assert_eq!(out, json!([{ "type": "image", "data": { "file": "http://x/1.png" } }]));
+        assert_eq!(
+            out,
+            json!([{ "type": "image", "data": { "file": "http://x/1.png" } }])
+        );
     }
 
     #[test]
@@ -253,7 +262,10 @@ mod tests {
     fn seg_012_json_downgrade() {
         let inp = json!([{ "type": "json", "data": { "data": "{}" } }]);
         let out = from_v11(&inp).unwrap();
-        assert_eq!(out, json!([{ "type": "text", "data": { "text": "[json]" } }]));
+        assert_eq!(
+            out,
+            json!([{ "type": "text", "data": { "text": "[json]" } }])
+        );
     }
 
     #[test]
