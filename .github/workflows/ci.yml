@@ -40,18 +40,22 @@ jobs:
           test -f docs/architecture.md
           test -f docs/onebot-v11-mapping.md
           test -f docs/onebot-v11-conformance.md
+          test -f docs/admin-protocol.md
+          test -f docs/admin-conformance.md
       - name: Conformance case IDs are unique
         run: |
           set -e
-          dupes=$(grep -oE '^### (ID|SEG|EVT|API|CONN)-[0-9]+' docs/onebot-v11-conformance.md \
-                  | sort | uniq -d)
+          dupes=$(grep -h -oE '^### (ID|SEG|EVT|API|CONN|ADM)-[0-9]+' \
+                    docs/onebot-v11-conformance.md docs/admin-conformance.md \
+                    | sort | uniq -d)
           if [ -n "$dupes" ]; then
             echo "::error::Duplicate case IDs:"; echo "$dupes"; exit 1
           fi
       - name: Every case has a priority tag
         run: |
           set -e
-          bad=$(grep -E '^### (ID|SEG|EVT|API|CONN)-[0-9]+' docs/onebot-v11-conformance.md \
+          bad=$(grep -h -E '^### (ID|SEG|EVT|API|CONN|ADM)-[0-9]+' \
+                    docs/onebot-v11-conformance.md docs/admin-conformance.md \
                 | grep -v '\[P[01]\]' || true)
           if [ -n "$bad" ]; then
             echo "::error::Cases missing [P0]/[P1] tag:"; echo "$bad"; exit 1
@@ -65,18 +69,19 @@ jobs:
         run: |
           set -e
           fail=0
-          for f in README.md docs/*.md; do
-            [ -f "$f" ] || continue
+          while IFS= read -r f; do
             dir=$(dirname "$f")
-            grep -oE '\]\(([^)#]+)' "$f" | sed 's/](//' | while read -r link; do
+            links=$(grep -oE '\]\([^)]+' "$f" | sed 's/](//' | sed 's/#.*//' || true)
+            while IFS= read -r link; do
+              [ -n "$link" ] || continue
               case "$link" in http*|mailto:*) continue ;; esac
               target="$dir/$link"
               if [ ! -e "$target" ]; then
                 echo "::error file=$f::broken link -> $link"
-                exit 1
+                fail=1
               fi
-            done || fail=1
-          done
+            done <<< "$links"
+          done < <(git ls-files --cached --others --exclude-standard -- '*.md')
           exit $fail
 
   fmt:

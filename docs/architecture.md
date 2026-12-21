@@ -61,8 +61,7 @@
 | `group_id` | string | 群 ID，字符串 |
 | `message_id` | string | 消息 ID，字符串 |
 
-**ID 策略**：内部一律 string。投影到 OneBot v11 时转数字，超出 int64 范围或非数字
-的 ID 需降级处理（见 `onebot-v11-mapping.md` §5）。
+**ID 策略**：内部一律 string。用户/群/机器人 ID 投影到 OneBot v11 时按 int64 范围校验；普通消息/API 的 `message_id` 通过持久化 int32 alias 映射，群撤回通知的 `message_id` 按 int64 独立处理。具体见 `onebot-v11-mapping.md` §2–3。
 
 ### 4.2 群荣誉注册表
 
@@ -95,18 +94,14 @@
 
 **自定义性**：
 
-- 管理员通过 **WebUI 管理端**增删改荣誉类型：key、名称、说明、图标、排序、
-  计算规则、参数
+- WebUI 管理端维护荣誉注册表：内置类型的 key 不可改、不可删除，可配置展示字段、计算规则与启停；管理员可新增自定义类型，并管理其字段、规则和状态
 - `key` 命名约束：`[a-z][a-z0-9_]{0,31}`，自定义 key 不得与内置或已存在冲突
 - **计算规则**是规则引擎可解释的标识 + 参数（如 `daily_top_messages`、
   `consecutive_active_days`、`contribution_score`），规则实现由服务端提供，
   注册表声明用哪条规则
-- **投影到 v11**：内置五种 `key` 直接映射为 v11 `type` 参数；自定义类型以
-  `custom.<key>` 形式出现在 v11 投影中（v11 SDK 不识别时忽略，不影响标准类型），
-  保证标准类型完全兼容、自定义类型不被标准阻塞
-- 删除荣誉类型时：已有荣誉记录保留（历史数据不丢），仅停止新计算
-- 荣誉计算结果：`{ user_id, nickname, time, honor_type_key }`，按群存储，
-  供 `get_group_honor_info` 投影
+- **OneBot v11 投影**：内置五种 `key` 映射为标准 v11 `type`；管理员自定义荣誉仍保存在内部注册表，并由 WebUI/第一方 API 完整管理。v11 标准 `get_group_honor_info` 只接受五种预设及 `all`，**不添加自定义 response 字段**。未来 bot 如需读取自定义荣誉，另定义明确标为非标准的扩展 action 与能力发现机制。
+- 删除自定义荣誉类型时采用软删除/停用：历史记录保留，仅停止新计算；内置类型不可删除
+- 荣誉计算结果：`{ user_id, nickname, time, honor_type_key }`，按群存储；内置五种可按标准 schema 投影到 v11 `get_group_honor_info`，自定义类型仅由 WebUI/第一方 API 管理与查询
 
 ### 4.3 消息段
 
@@ -122,10 +117,10 @@
 | `video` | `{ file_id, url?, duration? }` | 视频 |
 | `file` | `{ file_id, name, size? }` | 文件 |
 | `reply` | `{ message_id, user_id? }` | 引用回复 |
-| `face` | `{ id, name? }` | 平台表情（自有平台能力，非标准段） |
+| `face` | `{ id, name? }` | 平台表情；内部扩展段，投影为 v11 标准 `face` 段 |
 | `location` | `{ latitude, longitude, title?, content? }` | 位置 |
 
-未知段类型必须**原样透传**，不得丢弃（对应 OneBot 实现应返回 `10005`）。
+v11 入站未知段必须原样保留；未知的内部出站段不能静默丢弃，应按映射规格返回实现扩展错误（目前为 `10005`，非 v11 标准码）。
 
 ### 4.4 事件
 
@@ -148,7 +143,7 @@
 ### 5.1 必须实现（P0）
 
 - 通信：HTTP、HTTP POST、正向 WebSocket、反向 WebSocket（四种全上）
-- 鉴权：`access_token`，HTTP POST 额外 HMAC-SHA1 `X-Signature`
+- 鉴权：`access_token`；HTTP POST 可配置 `secret`，启用时以 HMAC-SHA1 设置 `X-Signature`
 - 事件：消息事件（私聊/群）、通知事件（群成员增减、撤回、戳一戳）、
   请求事件（加好友/加群）、元事件（生命周期/心跳）
 - 动作：`send_private_msg`、`send_group_msg`、`send_msg`、`delete_msg`、
@@ -191,11 +186,12 @@
 
 | 文档 | 内容 |
 |---|---|
-| `onebot-v11-mapping.md` | 内部模型 ↔ v11 字段映射、ID 降级策略、段翻译表、动作语义 |
-| `onebot-v11-conformance.md` | 一致性测试用例表（金标准输入/输出） |
+| `onebot-v11-mapping.md` | 内部模型 ↔ v11 字段映射、ID 类型与持久 alias、段翻译表、动作语义 |
+| `onebot-v11-conformance.md` | OneBot v11 一致性测试用例表（金标准输入/输出） |
+| `admin-protocol.md` | WebUI 管理端协议（独立管理员通道，MVP 规格） |
+| `admin-conformance.md` | WebUI 管理端验收用例 |
 | `first-party-protocol.md` | 第一方客户端协议（安卓/Web 聊天客户端，待写） |
-| `admin-protocol.md` | WebUI 管理端协议（管理员通道，待写） |
-| `honor-system.md` | 群荣誉注册表与规则引擎设计（待写，核心可配置项） |
+| `honor-system.md` | 群荣誉注册表与规则引擎设计（可配置项，后续展开） |
 
 ## 7. 待定问题
 

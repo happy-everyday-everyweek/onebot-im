@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/onebot-core"]
+members = ["crates/onebot-core", "crates/onebot-transport"]
 
 [workspace.package]
 version = "0.1.0"

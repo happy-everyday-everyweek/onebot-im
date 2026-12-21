@@ -1,103 +1,113 @@
-//! ID 投影：内部字符串 ID ↔ OneBot v11 数字 ID。
+//! OneBot v11 ID validation and explicit message-ID aliases.
 //!
-//! v11 的 `user_id`/`group_id` 是 int64，`message_id` 是 int32（更窄）。
-//! 内部一律用字符串，投影时转数字，`message_id` 需掩码并维护反查表。
+//! OneBot v11 uses int32 message IDs in ordinary message events/actions, but int64
+//! message IDs in recall notice events. No mask/hash algorithm is prescribed by
+//! the protocol. Production aliases must be allocated and persisted by the host
+//! storage layer; this module only validates and records explicit aliases.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::HashMap;
 use std::fmt;
 
-/// ID 投影错误。
 #[derive(Debug, PartialEq, Eq, Clone)]
 pub enum IdError {
-    /// 非数字 ID（含空串、负数、含非数字字符）。
     NonNumeric,
-    /// 超出 int64 范围。
-    Overflow,
+    OutOfRange,
+    AliasConflict,
 }
 
 impl fmt::Display for IdError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             IdError::NonNumeric => write!(f, "non-numeric id"),
-            IdError::Overflow => write!(f, "id overflows int64"),
+            IdError::OutOfRange => write!(f, "id is out of range"),
+            IdError::AliasConflict => write!(f, "message id alias is already assigned"),
         }
     }
 }
 
 impl std::error::Error for IdError {}
 
-/// 投影用户/群 ID：内部字符串 → v11 int64。
-///
-/// 要求内部 ID 为纯十进制数字、正数、且不超过 int64 上限。
+/// Project an internal positive decimal user/group/self ID into OneBot v11 int64.
 pub fn project_id(internal: &str) -> Result<i64, IdError> {
     if internal.is_empty() || !internal.bytes().all(|b| b.is_ascii_digit()) {
         return Err(IdError::NonNumeric);
     }
-    let value: i64 = internal.parse().map_err(|_| IdError::Overflow)?;
+    let value: i64 = internal.parse().map_err(|_| IdError::OutOfRange)?;
     if value <= 0 {
-        return Err(IdError::NonNumeric);
+        return Err(IdError::OutOfRange);
     }
     Ok(value)
 }
 
-/// 投影 message_id：内部 int64 → v11 int32（取低 31 位，保证非负）。
-pub fn project_message_id(internal: i64) -> i32 {
-    (internal & 0x7FFF_FFFF) as i32
+/// Validate a message ID as the int32 used by v11 message events and message APIs.
+/// This does not apply to recall notice `message_id`, which is int64.
+pub fn project_message_id(internal: &str) -> Result<i32, IdError> {
+    if internal.is_empty() || !internal.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(IdError::NonNumeric);
+    }
+    let value: i64 = internal.parse().map_err(|_| IdError::OutOfRange)?;
+    i32::try_from(value).map_err(|_| IdError::OutOfRange)
 }
 
-/// message_id 反查表：v11 int32 → 内部字符串。
+/// A process-local cache for aliases allocated by a durable store.
 ///
-/// 因 v11 `message_id` 仅 int32，多个内部 ID 掩码后可能碰撞，
-/// 写入时顺延 +1 直到空位；容量满后按插入顺序淘汰最旧。
-#[derive(Debug)]
+/// It never invents aliases, hashes IDs, evicts entries, or claims persistence.
+/// The durable database is the source of truth and must hydrate this cache after
+/// startup. `remember` rejects collisions instead of silently reassigning IDs.
+#[derive(Debug, Default)]
 pub struct MessageIdMapper {
-    capacity: usize,
-    index: HashMap<i32, String>,
-    order: VecDeque<i32>,
+    by_v11: HashMap<i32, String>,
+    by_internal: HashMap<String, i32>,
 }
 
 impl MessageIdMapper {
-    /// 创建反查表，容量为 `capacity`（超期按最旧淘汰）。
-    pub fn new(capacity: usize) -> Self {
-        Self {
-            capacity,
-            index: HashMap::new(),
-            order: VecDeque::new(),
-        }
+    pub fn new() -> Self {
+        Self::default()
     }
 
-    /// 写入一个内部 message_id，返回其 v11 投影值。
-    ///
-    /// 若掩码值已被占用，顺延 +1（仍在 31 位非负范围内）直到空位。
-    pub fn insert(&mut self, internal_id: i64) -> i32 {
-        let mut masked = project_message_id(internal_id);
-        while self.index.contains_key(&masked) {
-            masked = (masked + 1) & 0x7FFF_FFFF;
-        }
-        self.index.insert(masked, internal_id.to_string());
-        self.order.push_back(masked);
-        if self.order.len() > self.capacity {
-            if let Some(old) = self.order.pop_front() {
-                self.index.remove(&old);
+    /// Remember an alias explicitly allocated by the durable host store.
+    pub fn remember(&mut self, internal_id: impl Into<String>, v11_id: i32) -> Result<(), IdError> {
+        let internal_id = internal_id.into();
+        if let Some(existing) = self.by_v11.get(&v11_id) {
+            if existing != &internal_id {
+                return Err(IdError::AliasConflict);
             }
         }
-        masked
+        if let Some(existing) = self.by_internal.get(&internal_id) {
+            if *existing != v11_id {
+                return Err(IdError::AliasConflict);
+            }
+        }
+        self.by_v11.insert(v11_id, internal_id.clone());
+        self.by_internal.insert(internal_id, v11_id);
+        Ok(())
     }
 
-    /// 反查：v11 message_id → 内部字符串。未找到返回 `None`。
-    pub fn lookup(&self, v11_id: i32) -> Option<&str> {
-        self.index.get(&v11_id).map(String::as_str)
+    /// Resolve a v11 message/action int32 ID to the internal opaque ID.
+    pub fn lookup_internal(&self, v11_id: i32) -> Option<&str> {
+        self.by_v11.get(&v11_id).map(String::as_str)
     }
 
-    /// 当前表内条目数。
+    /// Resolve an internal opaque ID to its persisted v11 int32 alias.
+    pub fn lookup_v11(&self, internal_id: &str) -> Option<i32> {
+        self.by_internal.get(internal_id).copied()
+    }
+
     pub fn len(&self) -> usize {
-        self.index.len()
+        self.by_v11.len()
     }
 
-    /// 表是否为空。
     pub fn is_empty(&self) -> bool {
-        self.index.is_empty()
+        self.by_v11.is_empty()
     }
+}
+
+/// Validate a recall-notice ID according to the v11 int64 field type.
+pub fn project_recall_notice_message_id(value: &str) -> Result<i64, IdError> {
+    if value.is_empty() || !value.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(IdError::NonNumeric);
+    }
+    value.parse::<i64>().map_err(|_| IdError::OutOfRange)
 }
 
 #[cfg(test)]
@@ -121,44 +131,37 @@ mod tests {
     }
 
     #[test]
-    fn id_004_message_id_mask() {
-        let internal: i64 = 0x1_0000_0001;
-        let v11 = project_message_id(internal);
-        assert_eq!(v11, 0x0000_0001);
-        assert!(v11 >= 0, "masked value must stay non-negative");
+    fn id_004_message_id_int32_boundary_validated_without_masking() {
+        assert_eq!(project_message_id("2147483647"), Ok(i32::MAX));
+        assert_eq!(project_message_id("2147483648"), Err(IdError::OutOfRange));
     }
 
     #[test]
-    fn id_005_message_id_collision_shift() {
-        let mut mapper = MessageIdMapper::new(100);
-        let base: i64 = 0x1_0000_0001;
-        let first = mapper.insert(base);
-        // 与 first 掩码相同，顺延 +1
-        let second = mapper.insert(base + 1);
-        assert_eq!(first, 1);
-        assert_eq!(second, 2);
-        // 两者均可反查
-        assert_eq!(mapper.lookup(1), Some("4294967297"));
-        assert_eq!(mapper.lookup(2), Some("4294967298"));
+    fn id_005_explicit_alias_collision_is_rejected() {
+        let mut mapper = MessageIdMapper::new();
+        mapper.remember("message/a", 17).unwrap();
+        assert_eq!(mapper.remember("message/b", 17), Err(IdError::AliasConflict));
+        assert_eq!(mapper.lookup_internal(17), Some("message/a"));
     }
 
     #[test]
-    fn id_006_message_id_lookup_failure() {
-        let mapper = MessageIdMapper::new(100);
-        assert_eq!(mapper.lookup(12345), None);
+    fn id_006_message_id_alias_lookup_failure() {
+        let mapper = MessageIdMapper::new();
+        assert_eq!(mapper.lookup_internal(12345), None);
     }
 
     #[test]
-    fn id_007_lru_eviction() {
-        let mut mapper = MessageIdMapper::new(2);
-        mapper.insert(1); // v11 1
-        mapper.insert(2); // v11 2
-        mapper.insert(3); // v11 3 → 淘汰 v11 1
-        assert_eq!(mapper.lookup(1), None);
-        assert_eq!(mapper.lookup(2), Some("2"));
-        assert_eq!(mapper.lookup(3), Some("3"));
-        // 容量恒定为 2
-        assert_eq!(mapper.len(), 2);
-        assert!(!mapper.is_empty());
+    fn id_007_aliases_do_not_evict_or_claim_lru() {
+        let mut mapper = MessageIdMapper::new();
+        for i in 0..10_001 {
+            mapper.remember(format!("message/{i}"), i).unwrap();
+        }
+        assert_eq!(mapper.lookup_internal(0), Some("message/0"));
+        assert_eq!(mapper.len(), 10_001);
+    }
+
+    #[test]
+    fn recall_notice_message_id_uses_int64() {
+        assert_eq!(project_recall_notice_message_id("3000000000"), Ok(3_000_000_000));
     }
 }

@@ -3,7 +3,7 @@
 //! OneBot v11 接口层核心：纯逻辑，无网络依赖。
 //!
 //! 模块：
-//! - [`ids`]：内部字符串 ID ↔ v11 数字 ID 投影，message_id 掩码与反查表
+//! - [`ids`]：内部字符串 ID ↔ v11 数字 ID 投影，message_id 持久化 alias 与反查表
 //! - [`segment`]：内部消息段 ↔ v11 消息段双向转换
 //! - [`event`]：v11 事件 → 内部事件映射与兜底
 //! - [`response`]：动作响应构造、echo 规则、retcode

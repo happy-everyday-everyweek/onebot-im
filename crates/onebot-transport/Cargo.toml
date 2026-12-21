@@ -1,0 +1,24 @@
+[package]
+name = "onebot-transport"
+description = "OneBot v11 HTTP, WebSocket, webhook, and reverse WebSocket transport layer"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+onebot-core = { path = "../onebot-core" }
+axum = { version = "0.7", features = ["ws"] }
+async-trait = "0.1"
+bytes = "1"
+futures-util = "0.3"
+http = "1"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
+serde_json.workspace = true
+serde_urlencoded = "0.7"
+thiserror = "2"
+tokio = { version = "1", features = ["io-util", "macros", "net", "rt-multi-thread", "sync", "time"] }
+tokio-tungstenite = { version = "0.24", default-features = false, features = ["connect", "handshake", "rustls-tls-webpki-roots"] }
+
+[dev-dependencies]
+tokio-tungstenite = { version = "0.24", default-features = false, features = ["connect", "handshake", "rustls-tls-webpki-roots"] }
+tower = { version = "0.5", features = ["util"] }

@@ -1,16 +1,30 @@
 //! 响应构造：OneBot v11 动作响应。
 //!
-//! `echo` 规则：请求带非空 echo → 响应原样返回；空串或无 echo → 不返回该字段。
-
+//! `echo` is optional and, when present in a WebSocket action request, is any JSON value
+//! returned unchanged; missing echo is the only case where the response omits it.
 use serde_json::{json, Map, Value};
 
-/// retcode 取值（规格 §6.2 定死）。
+/// Retcode values. 100/102/103 and 20001 are implementation extensions;
+/// 1400/1401/1403/1404 are v11 WebSocket mappings of HTTP 400/401/403/404.
 pub mod retcode {
+    /// Common OneBot result code.
     pub const OK: i64 = 0;
+    /// Implementation extension: bad action parameters (not assigned by OneBot v11).
     pub const BAD_PARAM: i64 = 100;
+    /// Implementation extension: operation failure (not assigned by OneBot v11).
     pub const OPERATION_FAILED: i64 = 102;
+    /// Implementation extension: rate limiting (not assigned by OneBot v11).
     pub const RATE_LIMITED: i64 = 103;
-    pub const INTERNAL: i64 = 1400;
+    /// OneBot v11 WebSocket transport/protocol error mapped from HTTP 400.
+    pub const HTTP_BAD_REQUEST: i64 = 1400;
+    /// OneBot v11 WebSocket transport/protocol error mapped from HTTP 401.
+    pub const HTTP_UNAUTHORIZED: i64 = 1401;
+    /// OneBot v11 WebSocket transport/protocol error mapped from HTTP 403.
+    pub const HTTP_FORBIDDEN: i64 = 1403;
+    /// OneBot v11 WebSocket transport/protocol error mapped from HTTP 404.
+    pub const HTTP_NOT_FOUND: i64 = 1404;
+    /// Implementation extension: internal server error (not assigned by OneBot v11).
+    pub const INTERNAL: i64 = 20001;
 }
 
 /// 构造成功响应。
@@ -34,13 +48,13 @@ pub fn failed(retcode: i64, message: &str) -> Value {
 
 /// 按 echo 规则附加 echo 字段。
 ///
-/// 仅当 echo 为非空字符串时附加，否则不返回该字段（不是 null）。
-pub fn with_echo(resp: Value, echo: Option<&str>) -> Value {
-    let echo = echo.filter(|e| !e.is_empty());
+/// 仅当请求对象实际包含 `echo` 时附加；所有 JSON 类型（包括 null、空字符串、false、0）
+/// 均按原值返回。请求缺少该字段时才省略 echo。
+pub fn with_echo(resp: Value, echo: Option<&Value>) -> Value {
     match echo {
         Some(e) => {
             let mut obj = resp.as_object().cloned().unwrap_or_else(Map::new);
-            obj.insert("echo".to_string(), Value::String(e.to_string()));
+            obj.insert("echo".to_string(), e.clone());
             Value::Object(obj)
         }
         None => resp,
@@ -61,20 +75,30 @@ mod tests {
 
     #[test]
     fn api_002_echo_returned() {
-        let r = with_echo(ok(json!({})), Some("abc123"));
-        assert_eq!(r["echo"], "abc123");
+        let echo = json!({ "request": 7 });
+        let r = with_echo(ok(json!({})), Some(&echo));
+        assert_eq!(r["echo"], echo);
     }
 
     #[test]
-    fn api_003_empty_echo_omitted() {
-        let r = with_echo(ok(json!({})), Some(""));
-        assert!(r.get("echo").is_none());
+    fn api_003_empty_echo_returned() {
+        let echo = json!("");
+        let r = with_echo(ok(json!({})), Some(&echo));
+        assert_eq!(r["echo"], "");
     }
 
     #[test]
     fn api_004_no_echo_omitted() {
         let r = with_echo(ok(json!({})), None);
         assert!(r.get("echo").is_none());
+    }
+
+    #[test]
+    fn api_019_echo_preserves_any_json_value() {
+        for echo in [json!(null), json!(false), json!(0), json!([1, "x"])] {
+            let r = with_echo(ok(json!({})), Some(&echo));
+            assert_eq!(r["echo"], echo);
+        }
     }
 
     #[test]
