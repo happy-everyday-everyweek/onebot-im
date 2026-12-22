@@ -151,9 +151,15 @@ mod tests {
             .map(|(name, value)| (name.to_ascii_lowercase(), value.trim()))
             .collect();
         assert_eq!(headers.get("x-self-id").copied(), Some("1234"));
-        assert_eq!(headers.get("content-type").copied(), Some("application/json"));
+        assert_eq!(
+            headers.get("content-type").copied(),
+            Some("application/json")
+        );
         let signature = onebot_core::sign::sign("secret", raw);
-        assert_eq!(headers.get("x-signature").copied(), Some(signature.as_str()));
+        assert_eq!(
+            headers.get("x-signature").copied(),
+            Some(signature.as_str())
+        );
         assert_eq!(body.as_bytes(), raw);
     }
 }

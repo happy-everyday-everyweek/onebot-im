@@ -133,8 +133,10 @@ mod tests {
     use std::sync::{Arc, Mutex};
     use tower::ServiceExt;
 
+    type RecordedCalls = Arc<Mutex<Vec<(String, Value)>>>;
+
     struct EchoHandler {
-        calls: Arc<Mutex<Vec<(String, Value)>>>,
+        calls: RecordedCalls,
     }
 
     #[async_trait]
@@ -155,7 +157,7 @@ mod tests {
         }
     }
 
-    fn app() -> (Router, Arc<Mutex<Vec<(String, Value)>>>) {
+    fn app() -> (Router, RecordedCalls) {
         let calls = Arc::new(Mutex::new(Vec::new()));
         let h = EchoHandler {
             calls: calls.clone(),
