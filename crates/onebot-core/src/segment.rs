@@ -348,15 +348,18 @@ mod tests {
             }
         }]);
         let v11 = to_v11(&internal).unwrap();
-        assert_eq!(v11, json!([{
-            "type": "location",
-            "data": {
-                "lat": "31.2",
-                "lon": "121.5",
-                "title": "Shanghai",
-                "content": "China"
-            }
-        }]));
+        assert_eq!(
+            v11,
+            json!([{
+                "type": "location",
+                "data": {
+                    "lat": "31.2",
+                    "lon": "121.5",
+                    "title": "Shanghai",
+                    "content": "China"
+                }
+            }])
+        );
         let back = from_v11(&v11).unwrap();
         assert_eq!(back, internal);
     }
@@ -375,8 +378,8 @@ mod tests {
     #[test]
     fn seg_009_reply_projection() {
         let inp = json!([{ "type": "reply", "data": { "message_id": "internal-1" } }]);
-        let out = to_v11_with_reply_mapping(&inp, |id| (id == "internal-1").then_some(12345))
-            .unwrap();
+        let out =
+            to_v11_with_reply_mapping(&inp, |id| (id == "internal-1").then_some(12345)).unwrap();
         assert_eq!(out, json!([{ "type": "reply", "data": { "id": "12345" } }]));
         let back = from_v11_with_reply_mapping(&out, |id| {
             (id == &json!("12345")).then(|| "internal-1".to_string())
@@ -388,8 +391,8 @@ mod tests {
     #[test]
     fn seg_009b_numeric_reply_mapping() {
         let inp = json!([{ "type": "reply", "data": { "message_id": "internal-2" } }]);
-        let out = to_v11_with_reply_mapping(&inp, |id| (id == "internal-2").then_some(12345))
-            .unwrap();
+        let out =
+            to_v11_with_reply_mapping(&inp, |id| (id == "internal-2").then_some(12345)).unwrap();
         let back = from_v11_with_reply_mapping(&out, |id| {
             (id == &json!("12345")).then(|| "internal-2".to_string())
         })

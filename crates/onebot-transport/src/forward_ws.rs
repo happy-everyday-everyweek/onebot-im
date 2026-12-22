@@ -6,9 +6,7 @@
 
 use crate::{
     auth::{authenticate, AuthError},
-    dispatch_action,
-    ActionHandler,
-    SharedHandler,
+    dispatch_action, ActionHandler, SharedHandler,
 };
 use axum::{
     extract::{
@@ -129,7 +127,11 @@ async fn session(
                     Ok(request) => dispatch_action(&*state.handler, &request).await,
                     Err(_) => onebot_core::response::failed(1400, "malformed action request"),
                 };
-                if sink.send(Message::Text(response.to_string())).await.is_err() {
+                if sink
+                    .send(Message::Text(response.to_string()))
+                    .await
+                    .is_err()
+                {
                     break;
                 }
             }
@@ -154,6 +156,7 @@ mod tests {
     use crate::{ActionFailure, ActionHandler};
     use async_trait::async_trait;
     use axum::http::StatusCode;
+    use futures_util::{SinkExt, StreamExt};
     use serde_json::{json, Value};
     use std::sync::Arc;
     use tokio::sync::broadcast;
@@ -201,8 +204,7 @@ mod tests {
 
         socket
             .send(ClientMessage::Text(
-                json!({ "action": "ping", "params": { "x": 1 }, "echo": { "id": 7 } })
-                    .to_string(),
+                json!({ "action": "ping", "params": { "x": 1 }, "echo": { "id": 7 } }).to_string(),
             ))
             .await
             .unwrap();
@@ -250,8 +252,7 @@ mod tests {
             .unwrap();
         socket
             .send(ClientMessage::Text(
-                json!({ "action": "does_not_exist", "echo": null })
-                    .to_string(),
+                json!({ "action": "does_not_exist", "echo": null }).to_string(),
             ))
             .await
             .unwrap();

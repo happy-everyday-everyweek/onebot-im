@@ -84,7 +84,11 @@ pub fn honor_response(group_id: i64, type_: &str, honors: &Value) -> Result<Valu
     Ok(Value::Object(resp))
 }
 
-fn fill_builtin(resp: &mut Map<String, Value>, honors: &Value, key: &str) -> Result<(), ActionError> {
+fn fill_builtin(
+    resp: &mut Map<String, Value>,
+    honors: &Value,
+    key: &str,
+) -> Result<(), ActionError> {
     let entry = honors.get(key);
     if key == "talkative" {
         let current = entry
@@ -115,13 +119,22 @@ fn normalized_user_id(value: &Value) -> Result<i64, ActionError> {
     let text = match value {
         Value::String(s) => s.clone(),
         Value::Number(n) => n.to_string(),
-        _ => return Err(ActionError::BadParam("honor user_id is missing or invalid".into())),
+        _ => {
+            return Err(ActionError::BadParam(
+                "honor user_id is missing or invalid".into(),
+            ))
+        }
     };
-    project_id(&text).map_err(|_| ActionError::BadParam("honor user_id is not a positive int64".into()))
+    project_id(&text)
+        .map_err(|_| ActionError::BadParam("honor user_id is not a positive int64".into()))
 }
 
 fn string_field(value: &Value, field: &str) -> String {
-    value.get(field).and_then(Value::as_str).unwrap_or("").to_owned()
+    value
+        .get(field)
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_owned()
 }
 
 fn normalize_current_talkative(value: &Value) -> Result<Value, ActionError> {

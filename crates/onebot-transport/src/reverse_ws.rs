@@ -12,7 +12,11 @@ use http::{HeaderValue, Request};
 use serde_json::Value;
 use std::time::Duration;
 use tokio::{net::TcpStream, sync::broadcast, time::sleep};
-use tokio_tungstenite::{connect_async, tungstenite::Message, MaybeTlsStream, WebSocketStream};
+use tokio_tungstenite::{
+    connect_async,
+    tungstenite::{client::IntoClientRequest, Message},
+    MaybeTlsStream, WebSocketStream,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ClientRole {
@@ -62,24 +66,30 @@ pub enum ReverseWsError {
 
 /// Construct the v11 handshake request. Public for tests and custom connectors.
 pub fn handshake_request(config: &ReverseWsConfig) -> Result<Request<()>, ReverseWsError> {
-    let mut req = Request::builder()
-        .method("GET")
-        .uri(&config.url)
-        .header(
-            "X-Self-ID",
-            HeaderValue::from_str(&config.self_id)
-                .map_err(|e| ReverseWsError::InvalidHeader(e.to_string()))?,
-        )
-        .header("X-Client-Role", config.role.as_header());
+    // Let tungstenite generate the standard WebSocket upgrade headers, including
+    // a fresh Sec-WebSocket-Key, before adding OneBot-specific headers.
+    let mut req = config
+        .url
+        .as_str()
+        .into_client_request()
+        .map_err(|e| ReverseWsError::WebSocket(e.to_string()))?;
+    req.headers_mut().insert(
+        "x-self-id",
+        HeaderValue::from_str(&config.self_id)
+            .map_err(|e| ReverseWsError::InvalidHeader(e.to_string()))?,
+    );
+    req.headers_mut().insert(
+        "x-client-role",
+        HeaderValue::from_static(config.role.as_header()),
+    );
     if let Some(token) = config.access_token.as_deref().filter(|t| !t.is_empty()) {
-        req = req.header(
-            "Authorization",
+        req.headers_mut().insert(
+            "authorization",
             HeaderValue::from_str(&format!("Bearer {token}"))
                 .map_err(|e| ReverseWsError::InvalidHeader(e.to_string()))?,
         );
     }
-    req.body(())
-        .map_err(|e| ReverseWsError::InvalidHeader(e.to_string()))
+    Ok(req)
 }
 
 /// Parse a v11 API message into request object. `echo` is arbitrary JSON and is
@@ -239,6 +249,39 @@ mod tests {
     }
 
     #[test]
+    fn reverse_ws_handshake_contains_standard_upgrade_headers() {
+        let req = handshake_request(&cfg(ClientRole::Universal)).unwrap();
+        assert_eq!(req.method(), http::Method::GET);
+        assert_eq!(req.uri().path(), "/ws");
+        assert_eq!(req.headers()["host"], "127.0.0.1:9000");
+        assert_eq!(req.headers()["connection"], "Upgrade");
+        assert_eq!(req.headers()["upgrade"], "websocket");
+        assert_eq!(req.headers()["sec-websocket-version"], "13");
+        assert!(req.headers().contains_key("sec-websocket-key"));
+    }
+
+    #[test]
+    fn reverse_ws_handshake_rejects_invalid_url_or_headers() {
+        let mut config = cfg(ClientRole::Universal);
+        config.url = "not a websocket URL".into();
+        assert!(handshake_request(&config).is_err());
+
+        config = cfg(ClientRole::Universal);
+        config.self_id = "123\r\ninjected: value".into();
+        assert!(matches!(
+            handshake_request(&config),
+            Err(ReverseWsError::InvalidHeader(_))
+        ));
+
+        config = cfg(ClientRole::Universal);
+        config.access_token = Some("token\r\ninjected: value".into());
+        assert!(matches!(
+            handshake_request(&config),
+            Err(ReverseWsError::InvalidHeader(_))
+        ));
+    }
+
+    #[test]
     fn reverse_ws_empty_token_is_not_sent() {
         let mut config = cfg(ClientRole::Event);
         config.access_token = Some(String::new());
@@ -289,8 +332,7 @@ mod tests {
             );
             // Application sends a v11 action request; echo comes back unchanged.
             ws.send(Message::Text(
-                json!({"action":"test_action","params":{"v":1},"echo":["tag",8]})
-                    .to_string(),
+                json!({"action":"test_action","params":{"v":1},"echo":["tag",8]}).to_string(),
             ))
             .await
             .unwrap();

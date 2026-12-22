@@ -49,10 +49,16 @@ mod tests {
 
     #[test]
     fn missing_is_distinct_from_invalid() {
-        assert_eq!(authenticate(Some("secret"), &HeaderMap::new(), None), Err(AuthError::Missing));
+        assert_eq!(
+            authenticate(Some("secret"), &HeaderMap::new(), None),
+            Err(AuthError::Missing)
+        );
         let mut h = HeaderMap::new();
         h.insert(AUTHORIZATION, "Bearer wrong".parse().unwrap());
-        assert_eq!(authenticate(Some("secret"), &h, None), Err(AuthError::Invalid));
+        assert_eq!(
+            authenticate(Some("secret"), &h, None),
+            Err(AuthError::Invalid)
+        );
     }
 
     #[test]
@@ -60,6 +66,13 @@ mod tests {
         let mut h = HeaderMap::new();
         h.insert(AUTHORIZATION, "Bearer secret".parse().unwrap());
         assert_eq!(authenticate(Some("secret"), &h, None), Ok(()));
-        assert_eq!(authenticate(Some("secret"), &HeaderMap::new(), Some("access_token=secret")), Ok(()));
+        assert_eq!(
+            authenticate(
+                Some("secret"),
+                &HeaderMap::new(),
+                Some("access_token=secret")
+            ),
+            Ok(())
+        );
     }
 }

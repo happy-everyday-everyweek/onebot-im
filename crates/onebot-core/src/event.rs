@@ -171,9 +171,7 @@ where
         body.insert("message_id".to_string(), Value::String(internal_id));
     // Recall notices use an independent int64 message_id; other notices do not
     // synthesize or reinterpret this field.
-    } else if type_ == "notice"
-        && matches!(detail_type, "group_recall" | "friend_recall")
-    {
+    } else if type_ == "notice" && matches!(detail_type, "group_recall" | "friend_recall") {
         let raw_message_id = obj
             .get("message_id")
             .ok_or_else(|| EventError::MissingField("message_id".into()))?;
@@ -201,13 +199,11 @@ where
     if let Some(msg) = obj.get("message") {
         let converted = match msg {
             Value::String(s) => json!([{ "type": "text", "data": { "text": s } }]),
-            Value::Array(_) => {
-                crate::segment::from_v11_with_reply_mapping(msg, |raw_id| {
-                    let id = v11_int32_id(raw_id)?;
-                    resolve_message_id(id)
-                })
-                .map_err(|_| EventError::BadId)?
-            }
+            Value::Array(_) => crate::segment::from_v11_with_reply_mapping(msg, |raw_id| {
+                let id = v11_int32_id(raw_id)?;
+                resolve_message_id(id)
+            })
+            .map_err(|_| EventError::BadId)?,
             other => other.clone(),
         };
         body.insert("message".to_string(), converted);
@@ -343,7 +339,10 @@ mod tests {
             _ => None,
         })
         .unwrap();
-        assert_eq!(out["body"]["message"][0]["data"]["message_id"], "opaque/5678");
+        assert_eq!(
+            out["body"]["message"][0]["data"]["message_id"],
+            "opaque/5678"
+        );
     }
 
     #[test]

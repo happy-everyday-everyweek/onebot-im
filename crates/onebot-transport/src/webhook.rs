@@ -144,8 +144,16 @@ mod tests {
         assert_eq!(response.status, StatusCode::OK);
         assert_eq!(response.body.as_ref(), br#"{"reply":"ok"}"#);
         let captured = server.await.unwrap();
-        assert!(captured.contains("X-Self-ID: 1234"));
-        assert!(captured.contains(&onebot_core::sign::sign("secret", raw)));
-        assert!(captured.ends_with(r#"{"a": 1}"#));
+        let (headers, body) = captured.split_once("\r\n\r\n").unwrap();
+        let headers: std::collections::HashMap<_, _> = headers
+            .lines()
+            .filter_map(|line| line.split_once(':'))
+            .map(|(name, value)| (name.to_ascii_lowercase(), value.trim()))
+            .collect();
+        assert_eq!(headers.get("x-self-id").copied(), Some("1234"));
+        assert_eq!(headers.get("content-type").copied(), Some("application/json"));
+        let signature = onebot_core::sign::sign("secret", raw);
+        assert_eq!(headers.get("x-signature").copied(), Some(signature.as_str()));
+        assert_eq!(body.as_bytes(), raw);
     }
 }

@@ -140,7 +140,10 @@ mod tests {
     fn id_005_explicit_alias_collision_is_rejected() {
         let mut mapper = MessageIdMapper::new();
         mapper.remember("message/a", 17).unwrap();
-        assert_eq!(mapper.remember("message/b", 17), Err(IdError::AliasConflict));
+        assert_eq!(
+            mapper.remember("message/b", 17),
+            Err(IdError::AliasConflict)
+        );
         assert_eq!(mapper.lookup_internal(17), Some("message/a"));
     }
 
@@ -162,6 +165,9 @@ mod tests {
 
     #[test]
     fn recall_notice_message_id_uses_int64() {
-        assert_eq!(project_recall_notice_message_id("3000000000"), Ok(3_000_000_000));
+        assert_eq!(
+            project_recall_notice_message_id("3000000000"),
+            Ok(3_000_000_000)
+        );
     }
 }
