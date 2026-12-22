@@ -86,9 +86,21 @@ async fn universal_endpoint(
     endpoint(ws, state, headers, uri, Role::Universal)
 }
 
-fn endpoint(ws: WebSocketUpgrade, state: WsState, headers: HeaderMap, uri: Uri, role: Role) -> Response {
+fn endpoint(
+    ws: WebSocketUpgrade,
+    state: WsState,
+    headers: HeaderMap,
+    uri: Uri,
+    role: Role,
+) -> Response {
     match authenticate(state.access_token.as_deref(), &headers, uri.query()) {
-        Ok(()) => ws.on_upgrade(move |socket| session(socket, state, role)).into_response(),
+        Ok(()) => {
+            // Subscribe before completing the handshake so events sent immediately
+            // after connect are not lost before the session task starts.
+            let events = state.events.subscribe();
+            ws.on_upgrade(move |socket| session(socket, state, role, events))
+                .into_response()
+        }
         Err(AuthError::Missing) => StatusCode::UNAUTHORIZED.into_response(),
         Err(AuthError::Invalid) => StatusCode::FORBIDDEN.into_response(),
     }
@@ -99,9 +111,13 @@ enum Incoming {
     Event(Result<Value, broadcast::error::RecvError>),
 }
 
-async fn session(socket: WebSocket, state: WsState, role: Role) {
+async fn session(
+    socket: WebSocket,
+    state: WsState,
+    role: Role,
+    mut events: broadcast::Receiver<Value>,
+) {
     let (mut sink, mut stream) = socket.split();
-    let mut events = state.events.subscribe();
     loop {
         let next = tokio::select! {
             incoming = stream.next() => Incoming::Client(incoming),
@@ -113,7 +129,7 @@ async fn session(socket: WebSocket, state: WsState, role: Role) {
                     Ok(request) => dispatch_action(&*state.handler, &request).await,
                     Err(_) => onebot_core::response::failed(1400, "malformed action request"),
                 };
-                if sink.send(Message::Text(response.to_string().into())).await.is_err() {
+                if sink.send(Message::Text(response.to_string())).await.is_err() {
                     break;
                 }
             }
@@ -122,7 +138,7 @@ async fn session(socket: WebSocket, state: WsState, role: Role) {
             | Incoming::Client(Some(Err(_))) => break,
             Incoming::Client(Some(Ok(_))) => {}
             Incoming::Event(Ok(event)) => {
-                if sink.send(Message::Text(event.to_string().into())).await.is_err() {
+                if sink.send(Message::Text(event.to_string())).await.is_err() {
                     break;
                 }
             }
@@ -134,12 +150,13 @@ async fn session(socket: WebSocket, state: WsState, role: Role) {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::router;
     use crate::{ActionFailure, ActionHandler};
     use async_trait::async_trait;
     use axum::http::StatusCode;
-    use serde_json::json;
+    use serde_json::{json, Value};
     use std::sync::Arc;
+    use tokio::sync::broadcast;
     use tokio_tungstenite::{connect_async, tungstenite::Message as ClientMessage};
 
     struct TestHandler;
@@ -154,7 +171,11 @@ mod tests {
         }
     }
 
-    async fn test_server() -> (String, tokio::task::JoinHandle<()>, broadcast::Sender<Value>) {
+    async fn test_server() -> (
+        String,
+        tokio::task::JoinHandle<()>,
+        broadcast::Sender<Value>,
+    ) {
         let (tx, _) = broadcast::channel(16);
         let app = router(Arc::new(TestHandler), Some("secret".into()), tx.clone());
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -166,16 +187,25 @@ mod tests {
     #[tokio::test]
     async fn ws_universal_demuxes_events_and_echo_responses() {
         let (base, task, events) = test_server().await;
-        let (mut socket, _) = connect_async(format!("{base}/?access_token=secret")).await.unwrap();
-        events.send(json!({ "post_type": "message", "message": "hello" })).unwrap();
+        let (mut socket, _) = connect_async(format!("{base}/?access_token=secret"))
+            .await
+            .unwrap();
+        events
+            .send(json!({ "post_type": "message", "message": "hello" }))
+            .unwrap();
         let event = socket.next().await.unwrap().unwrap().into_text().unwrap();
-        assert_eq!(serde_json::from_str::<Value>(&event).unwrap()["post_type"], "message");
+        assert_eq!(
+            serde_json::from_str::<Value>(&event).unwrap()["post_type"],
+            "message"
+        );
 
-        socket.send(ClientMessage::Text(
-            json!({ "action": "ping", "params": { "x": 1 }, "echo": { "id": 7 } })
-                .to_string()
-                .into(),
-        )).await.unwrap();
+        socket
+            .send(ClientMessage::Text(
+                json!({ "action": "ping", "params": { "x": 1 }, "echo": { "id": 7 } })
+                    .to_string(),
+            ))
+            .await
+            .unwrap();
         let response = socket.next().await.unwrap().unwrap().into_text().unwrap();
         let response: Value = serde_json::from_str(&response).unwrap();
         assert_eq!(response["echo"], json!({ "id": 7 }));
@@ -201,7 +231,12 @@ mod tests {
         let addr = listener.local_addr().unwrap();
         let task = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
         let (mut socket, _) = connect_async(format!("ws://{addr}/event")).await.unwrap();
-        socket.send(ClientMessage::Text(json!({ "action": "ignored" }).to_string().into())).await.unwrap();
+        socket
+            .send(ClientMessage::Text(
+                json!({ "action": "ignored" }).to_string(),
+            ))
+            .await
+            .unwrap();
         tokio::time::sleep(std::time::Duration::from_millis(30)).await;
         assert_eq!(calls.load(Ordering::SeqCst), 0);
         task.abort();
@@ -216,8 +251,7 @@ mod tests {
         socket
             .send(ClientMessage::Text(
                 json!({ "action": "does_not_exist", "echo": null })
-                    .to_string()
-                    .into(),
+                    .to_string(),
             ))
             .await
             .unwrap();
@@ -236,7 +270,7 @@ mod tests {
             .await
             .unwrap();
         socket
-            .send(ClientMessage::Text("{".to_owned().into()))
+            .send(ClientMessage::Text("{".to_owned()))
             .await
             .unwrap();
         let response = socket.next().await.unwrap().unwrap().into_text().unwrap();
@@ -250,8 +284,12 @@ mod tests {
     async fn ws_missing_token_is_rejected_before_upgrade() {
         let (base, task, _) = test_server().await;
         let err = connect_async(format!("{base}/api")).await.unwrap_err();
-        let response = err.into_http_response().unwrap();
-        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+        match err {
+            tokio_tungstenite::tungstenite::Error::Http(response) => {
+                assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+            }
+            other => panic!("expected HTTP handshake error, got {other:?}"),
+        }
         task.abort();
     }
 }

@@ -98,14 +98,22 @@ pub async fn dispatch_action(handler: &dyn ActionHandler, request: &Value) -> Va
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use serde_json::json;
 
     #[test]
     fn echo_preserves_all_json_values() {
-        for echo in [json!(null), json!(""), json!(17), json!(true), json!({"id": "x"})] {
+        for echo in [
+            json!(null),
+            json!(""),
+            json!(17),
+            json!(true),
+            json!({"id": "x"}),
+        ] {
             let req = json!({"action":"test", "echo": echo});
-            let r = onebot_core::response::with_echo(onebot_core::response::ok(json!(null)), req.get("echo"));
+            let r = onebot_core::response::with_echo(
+                onebot_core::response::ok(json!(null)),
+                req.get("echo"),
+            );
             assert_eq!(r["echo"], req["echo"]);
         }
     }

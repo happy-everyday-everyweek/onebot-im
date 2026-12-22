@@ -48,7 +48,9 @@ impl Webhook {
         if let Some(timeout) = config.timeout {
             builder = builder.timeout(timeout);
         }
-        let client = builder.build().map_err(|e| WebhookError::Client(e.to_string()))?;
+        let client = builder
+            .build()
+            .map_err(|e| WebhookError::Client(e.to_string()))?;
         Ok(Self { config, client })
     }
 
@@ -62,7 +64,8 @@ impl Webhook {
     /// Deliver already-serialized raw bytes without changing them. The returned
     /// response body is also kept raw for the caller's quick-operation handling.
     pub async fn deliver_raw(&self, raw_body: &[u8]) -> Result<WebhookResponse, WebhookError> {
-        let mut req = self.client
+        let mut req = self
+            .client
             .post(&self.config.url)
             .header(reqwest::header::CONTENT_TYPE, "application/json")
             .header("X-Self-ID", &self.config.self_id)
@@ -71,9 +74,15 @@ impl Webhook {
             let signature = onebot_core::sign::sign(secret, raw_body);
             req = req.header("X-Signature", signature);
         }
-        let response = req.send().await.map_err(|e| WebhookError::Client(e.to_string()))?;
+        let response = req
+            .send()
+            .await
+            .map_err(|e| WebhookError::Client(e.to_string()))?;
         let status = response.status();
-        let body = response.bytes().await.map_err(|e| WebhookError::Client(e.to_string()))?;
+        let body = response
+            .bytes()
+            .await
+            .map_err(|e| WebhookError::Client(e.to_string()))?;
         Ok(WebhookResponse { status, body })
     }
 
@@ -97,17 +106,26 @@ mod tests {
             let mut buf = [0u8; 4096];
             loop {
                 let n = stream.read(&mut buf).await.unwrap();
-                if n == 0 { break; }
+                if n == 0 {
+                    break;
+                }
                 bytes.extend_from_slice(&buf[..n]);
                 if bytes.windows(4).any(|w| w == b"\r\n\r\n") {
                     // Keep reading until Content-Length bytes have arrived.
                     let s = String::from_utf8_lossy(&bytes);
                     let header_end = s.find("\r\n\r\n").unwrap() + 4;
-                    let len = s.lines().find_map(|l| {
-                        let (k,v) = l.split_once(':')?;
-                        k.eq_ignore_ascii_case("content-length").then(|| v.trim().parse::<usize>().ok()).flatten()
-                    }).unwrap_or(0);
-                    if bytes.len() >= header_end + len { break; }
+                    let len = s
+                        .lines()
+                        .find_map(|l| {
+                            let (k, v) = l.split_once(':')?;
+                            k.eq_ignore_ascii_case("content-length")
+                                .then(|| v.trim().parse::<usize>().ok())
+                                .flatten()
+                        })
+                        .unwrap_or(0);
+                    if bytes.len() >= header_end + len {
+                        break;
+                    }
                 }
             }
             let captured = String::from_utf8_lossy(&bytes).to_string();

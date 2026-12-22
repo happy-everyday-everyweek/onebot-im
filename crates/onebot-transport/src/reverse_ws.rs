@@ -10,14 +10,9 @@ use crate::{dispatch_action, ActionHandler, SharedHandler};
 use futures_util::{SinkExt, StreamExt};
 use http::{HeaderValue, Request};
 use serde_json::Value;
-use std::{sync::Arc, time::Duration};
+use std::time::Duration;
 use tokio::{net::TcpStream, sync::broadcast, time::sleep};
-use tokio_tungstenite::{
-    connect_async,
-    tungstenite::Message,
-    MaybeTlsStream,
-    WebSocketStream,
-};
+use tokio_tungstenite::{connect_async, tungstenite::Message, MaybeTlsStream, WebSocketStream};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ClientRole {
@@ -35,8 +30,12 @@ impl ClientRole {
         }
     }
 
-    fn supports_api(self) -> bool { matches!(self, Self::Api | Self::Universal) }
-    fn supports_events(self) -> bool { matches!(self, Self::Event | Self::Universal) }
+    fn supports_api(self) -> bool {
+        matches!(self, Self::Api | Self::Universal)
+    }
+    fn supports_events(self) -> bool {
+        matches!(self, Self::Event | Self::Universal)
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -66,21 +65,32 @@ pub fn handshake_request(config: &ReverseWsConfig) -> Result<Request<()>, Revers
     let mut req = Request::builder()
         .method("GET")
         .uri(&config.url)
-        .header("X-Self-ID", HeaderValue::from_str(&config.self_id).map_err(|e| ReverseWsError::InvalidHeader(e.to_string()))?)
+        .header(
+            "X-Self-ID",
+            HeaderValue::from_str(&config.self_id)
+                .map_err(|e| ReverseWsError::InvalidHeader(e.to_string()))?,
+        )
         .header("X-Client-Role", config.role.as_header());
     if let Some(token) = config.access_token.as_deref().filter(|t| !t.is_empty()) {
-        req = req.header("Authorization", HeaderValue::from_str(&format!("Bearer {token}"))
-            .map_err(|e| ReverseWsError::InvalidHeader(e.to_string()))?);
+        req = req.header(
+            "Authorization",
+            HeaderValue::from_str(&format!("Bearer {token}"))
+                .map_err(|e| ReverseWsError::InvalidHeader(e.to_string()))?,
+        );
     }
-    req.body(()).map_err(|e| ReverseWsError::InvalidHeader(e.to_string()))
+    req.body(())
+        .map_err(|e| ReverseWsError::InvalidHeader(e.to_string()))
 }
 
 /// Parse a v11 API message into request object. `echo` is arbitrary JSON and is
 /// kept byte-for-byte at the value level for response correlation.
 pub fn parse_api_message(raw: &str) -> Result<Value, ReverseWsError> {
-    let value: Value = serde_json::from_str(raw).map_err(|e| ReverseWsError::InvalidJson(e.to_string()))?;
+    let value: Value =
+        serde_json::from_str(raw).map_err(|e| ReverseWsError::InvalidJson(e.to_string()))?;
     if !value.is_object() || value.get("action").and_then(Value::as_str).is_none() {
-        return Err(ReverseWsError::InvalidJson("expected object with string action".into()));
+        return Err(ReverseWsError::InvalidJson(
+            "expected object with string action".into(),
+        ));
     }
     Ok(value)
 }
@@ -135,8 +145,16 @@ pub struct ReverseWsClient {
 }
 
 impl ReverseWsClient {
-    pub fn new(config: ReverseWsConfig, handler: SharedHandler, events: broadcast::Sender<Value>) -> Self {
-        Self { config, handler, events }
+    pub fn new(
+        config: ReverseWsConfig,
+        handler: SharedHandler,
+        events: broadcast::Sender<Value>,
+    ) -> Self {
+        Self {
+            config,
+            handler,
+            events,
+        }
     }
 
     pub async fn run(self) {
@@ -161,7 +179,10 @@ impl ReverseWsClient {
         }
     }
 
-    async fn session(&self, socket: WebSocketStream<MaybeTlsStream<TcpStream>>) -> Result<(), ReverseWsError> {
+    async fn session(
+        &self,
+        socket: WebSocketStream<MaybeTlsStream<TcpStream>>,
+    ) -> Result<(), ReverseWsError> {
         let (mut sink, mut stream) = socket.split();
         let mut events = self.events.subscribe();
         loop {
@@ -172,7 +193,7 @@ impl ReverseWsClient {
                     match msg {
                         Message::Text(raw) if self.config.role.supports_api() => {
                             let response = dispatch_api_message(&*self.handler, raw.as_str()).await;
-                            sink.send(Message::Text(response.to_string().into())).await
+                            sink.send(Message::Text(response.to_string())).await
                                 .map_err(|e| ReverseWsError::WebSocket(e.to_string()))?;
                         }
                         Message::Close(_) => return Ok(()),
@@ -181,7 +202,7 @@ impl ReverseWsClient {
                 }
                 event = events.recv(), if self.config.role.supports_events() => {
                     match event {
-                        Ok(event) => sink.send(Message::Text(event.to_string().into())).await
+                        Ok(event) => sink.send(Message::Text(event.to_string())).await
                             .map_err(|e| ReverseWsError::WebSocket(e.to_string()))?,
                         Err(broadcast::error::RecvError::Lagged(_)) => continue,
                         Err(broadcast::error::RecvError::Closed) => return Ok(()),
@@ -196,6 +217,7 @@ impl ReverseWsClient {
 mod tests {
     use super::*;
     use serde_json::json;
+    use std::sync::Arc;
 
     fn cfg(role: ClientRole) -> ReverseWsConfig {
         ReverseWsConfig {
@@ -228,13 +250,20 @@ mod tests {
     #[tokio::test]
     async fn reverse_ws_client_pushes_event_and_answers_app_action() {
         use async_trait::async_trait;
-        use tokio_tungstenite::{accept_hdr_async, tungstenite::handshake::server::{Request as WsRequest, Response as WsResponse}};
         use std::sync::atomic::{AtomicUsize, Ordering};
+        use tokio_tungstenite::{
+            accept_hdr_async,
+            tungstenite::handshake::server::{Request as WsRequest, Response as WsResponse},
+        };
 
         struct Handler(Arc<AtomicUsize>);
         #[async_trait]
         impl ActionHandler for Handler {
-            async fn call(&self, action: &str, params: Value) -> Result<Value, crate::ActionFailure> {
+            async fn call(
+                &self,
+                action: &str,
+                params: Value,
+            ) -> Result<Value, crate::ActionFailure> {
                 self.0.fetch_add(1, Ordering::SeqCst);
                 Ok(json!({"action": action, "params": params}))
             }
@@ -249,15 +278,25 @@ mod tests {
                 assert_eq!(req.headers()["x-client-role"], "Universal");
                 assert_eq!(req.headers()["authorization"], "Bearer token");
                 Ok(resp)
-            }).await.unwrap();
+            })
+            .await
+            .unwrap();
             // Event push from implementation to application.
             let event = ws.next().await.unwrap().unwrap().into_text().unwrap();
-            assert_eq!(serde_json::from_str::<Value>(&event).unwrap()["post_type"], "message");
+            assert_eq!(
+                serde_json::from_str::<Value>(&event).unwrap()["post_type"],
+                "message"
+            );
             // Application sends a v11 action request; echo comes back unchanged.
-            ws.send(Message::Text(json!({"action":"test_action","params":{"v":1},"echo":["tag",8]}).to_string().into())).await.unwrap();
+            ws.send(Message::Text(
+                json!({"action":"test_action","params":{"v":1},"echo":["tag",8]})
+                    .to_string(),
+            ))
+            .await
+            .unwrap();
             let response = ws.next().await.unwrap().unwrap().into_text().unwrap();
             let response: Value = serde_json::from_str(&response).unwrap();
-            assert_eq!(response["echo"], json!(["tag",8]));
+            assert_eq!(response["echo"], json!(["tag", 8]));
             assert_eq!(response["data"]["action"], "test_action");
         });
 
@@ -267,10 +306,30 @@ mod tests {
         config.url = format!("ws://{addr}/ws/universal");
         config.reconnect_interval = Duration::from_millis(100);
         let client = ReverseWsClient::new(config, Arc::new(Handler(calls.clone())), events.clone());
-        let client_task = tokio::spawn(async move { client.run().await; });
-        tokio::time::sleep(Duration::from_millis(50)).await;
-        events.send(json!({"post_type":"message","self_id":123456,"message":"hi"})).unwrap();
-        tokio::time::timeout(Duration::from_secs(2), accepted).await.unwrap().unwrap();
+        let client_task = tokio::spawn(async move {
+            client.run().await;
+        });
+        tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                if events
+                    .send(json!({
+                        "post_type": "message",
+                        "self_id": 123456,
+                        "message": "hi"
+                    }))
+                    .is_ok()
+                {
+                    break;
+                }
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+        tokio::time::timeout(Duration::from_secs(2), accepted)
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(calls.load(Ordering::SeqCst), 1);
         client_task.abort();
     }
@@ -286,9 +345,28 @@ mod tests {
     fn reverse_ws_reconnect_interval_is_fixed_or_bounded_backoff() {
         let base = Duration::from_millis(250);
         assert_eq!(retry_delay(base, base, None, false), base);
-        assert_eq!(retry_delay(base, base, Some(Duration::from_secs(2)), false), Duration::from_millis(500));
-        assert_eq!(retry_delay(Duration::from_secs(2), base, Some(Duration::from_secs(2)), false), Duration::from_secs(2));
-        assert_eq!(retry_delay(Duration::from_secs(2), base, Some(Duration::from_secs(2)), true), base);
+        assert_eq!(
+            retry_delay(base, base, Some(Duration::from_secs(2)), false),
+            Duration::from_millis(500)
+        );
+        assert_eq!(
+            retry_delay(
+                Duration::from_secs(2),
+                base,
+                Some(Duration::from_secs(2)),
+                false
+            ),
+            Duration::from_secs(2)
+        );
+        assert_eq!(
+            retry_delay(
+                Duration::from_secs(2),
+                base,
+                Some(Duration::from_secs(2)),
+                true
+            ),
+            base
+        );
     }
 
     #[test]
